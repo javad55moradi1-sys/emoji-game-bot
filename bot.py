@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import requests
 
-from puzzles import CATEGORIES, GAME_BUTTONS
+from puzzles import CATEGORIES, GAME_BUTTONS, LEVELS, LEVEL_BY_TITLE
 
 TOKEN = os.environ.get("BOT_TOKEN", "")
 API = f"https://api.telegram.org/bot{TOKEN}"
@@ -107,22 +107,30 @@ def get_queue(uid, cat):
     return queues[cat]
 
 
-def send_puzzle(chat_id, uid, cat):
+def send_puzzle(chat_id, uid, cat, level):
     queue = get_queue(uid, cat)
     idx = queue.pop()
     item = CATEGORIES[cat]["items"][idx]
-    state[uid] = {"cat": cat, "item": item, "hints": 0, "active": True}
+    state[uid] = {"cat": cat, "level": level, "item": item, "hints": 0, "active": True}
+    count = LEVELS[level]["count"]
+    emojis = " ".join(item["emojis"][:count])
     api("sendMessage", chat_id=chat_id,
-        text=f"{item['emojis']}\n\nاین چیه؟ 🤔",
+        text=f"{emojis}\n\nاین چیه؟ 🤔\nسطح: {LEVELS[level]['title']}",
         reply_markup=main_keyboard())
 
 
 def main_keyboard():
     return {
-        "keyboard": [[b] for b in GAME_BUTTONS] + [["🎮 دسته‌ها"]],
+        "keyboard": [["🔎 راهنما", "⏭ رد کن"], ["🎚️ سطح", "📚 دسته‌ها"], ["📊 آمار"]],
         "resize_keyboard": True,
         "is_persistent": True,
     }
+
+
+def levels_keyboard():
+    rows = [[v["title"]] for v in LEVELS.values()]
+    rows.append(["📚 دسته‌ها"])
+    return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
 
 def categories_keyboard():
@@ -169,8 +177,33 @@ def handle_update(update):
     # انتخاب دسته
     for key, cat in CATEGORIES.items():
         if text == cat["title"]:
-            send_puzzle(chat_id, uid, key)
+            state[uid] = {"cat": key}
+            api("sendMessage", chat_id=chat_id,
+                text=f"{cat['title']}\nسطح بازی را انتخاب کن:",
+                reply_markup=levels_keyboard())
             return
+
+    # انتخاب سطح
+    if text in LEVEL_BY_TITLE:
+        level = LEVEL_BY_TITLE[text]
+        cur = state.get(uid) or {}
+        cat = cur.get("cat")
+        if not cat:
+            api("sendMessage", chat_id=chat_id, text="اول یه دسته انتخاب کن 🎮",
+                reply_markup=categories_keyboard())
+            return
+        send_puzzle(chat_id, uid, cat, level)
+        return
+
+    if text == "🎚️ سطح":
+        st = state.get(uid) or {}
+        if not st.get("cat"):
+            api("sendMessage", chat_id=chat_id, text="اول یه دسته انتخاب کن 🎮",
+                reply_markup=categories_keyboard())
+            return
+        api("sendMessage", chat_id=chat_id, text="سطح جدید را انتخاب کن:",
+            reply_markup=levels_keyboard())
+        return
 
     st = state.get(uid)
     if not st or not st.get("active"):
@@ -192,7 +225,7 @@ def handle_update(update):
     if text == "⏭ رد کن":
         st["active"] = False
         api("sendMessage", chat_id=chat_id, text=f"جوابش این بود: {item['answers'][0]}\n\nبعدی 👇")
-        send_puzzle(chat_id, uid, st["cat"])
+        send_puzzle(chat_id, uid, st["cat"], st["level"])
         return
 
     # حدس
@@ -203,7 +236,7 @@ def handle_update(update):
         sc[st["cat"]] = sc.get(st["cat"], 0) + points
         save_scores()
         api("sendMessage", chat_id=chat_id, text=f"آفرین! درست است ✅ (+{points} امتیاز)\n\nبعدی 👇")
-        send_puzzle(chat_id, uid, st["cat"])
+        send_puzzle(chat_id, uid, st["cat"], st["level"])
     else:
         api("sendMessage", chat_id=chat_id, text="نه، این یکی نیست. دوباره امتحان کن یا راهنما بگیر 🙂")
 
