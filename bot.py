@@ -5,7 +5,9 @@ import json
 import os
 import random
 import re
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import requests
 
@@ -206,9 +208,29 @@ def handle_update(update):
         api("sendMessage", chat_id=chat_id, text="نه، این یکی نیست. دوباره امتحان کن یا راهنما بگیر 🙂")
 
 
+class HealthHandler(BaseHTTPRequestHandler):
+    """پاسخ ساده به درخواست HTTP تا Render سرویس را بیدار نگه دارد."""
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"Bot is running")
+
+    do_HEAD = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+def run_server():
+    port = int(os.environ.get("PORT", "10000"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    print("Web server on port", port, flush=True)
+    server.serve_forever()
+
+
 def run():
-    if not TOKEN:
-        raise SystemExit("BOT_TOKEN را تنظیم کن.")
     load_scores()
     offset = None
     print("Bot is running...")
@@ -230,4 +252,7 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    if not TOKEN:
+        raise SystemExit("BOT_TOKEN را تنظیم کن.")
+    threading.Thread(target=run, daemon=True).start()
+    run_server()
